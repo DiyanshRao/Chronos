@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="UTF-8">
+  <title>Chronos — Job detail</title>
+  <style>
+    body { font-family: sans-serif; margin: 2rem; max-width: 800px; }
+    table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
+    th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+    th { background: #f4f4f4; }
+    dl { display: grid; grid-template-columns: 160px 1fr; row-gap: 6px; }
+    dt { font-weight: bold; }
+    .SUCCESS { color: #2f9e44; }
+    .FAILED { color: #e8590c; }
+    a.back { display: inline-block; margin-bottom: 1rem; }
+  </style>
+</head>
+<body>
+<a class="back" th:href="@{/ui/jobs}">&larr; Back to jobs</a>
+<h1 th:text="${job.name}"></h1>
+
+<dl>
+  <dt>ID</dt><dd th:text="${job.id}"></dd>
+  <dt>Job type</dt><dd th:text="${job.jobType}"></dd>
+  <dt>Status</dt><dd th:text="${job.status}"></dd>
+  <dt>Scheduled time</dt><dd th:text="${#temporals.format(job.scheduledTimeLocal, 'dd MMM yyyy, HH:mm')}"></dd>
+  <dt>Recurrence</dt><dd th:text="${job.recurrence ?: 'one-time'}"></dd>
+  <dt>Priority</dt><dd th:text="${job.priority}"></dd>
+  <dt>Attempts</dt><dd th:text="${job.attempts} + '/' + ${job.maxAttempts}"></dd>
+  <dt>Payload</dt><dd><code th:text="${job.payload}"></code></dd>
+</dl>
+
+<h2>Execution history</h2>
+<table>
+  <thead>
+  <tr><th>Attempt</th><th>Worker</th><th>Started</th><th>Finished</th><th>Outcome</th><th>Error</th></tr>
+  </thead>
+  <tbody>
+  <tr th:each="log : ${history}">
+    <td th:text="${log.attemptNo}"></td>
+    <td th:text="${log.workerId}"></td>
+    <td th:text="${#temporals.format(log.startedAtLocal, 'dd MMM yyyy, HH:mm:ss')}"></td>
+    <td th:text="${log.finishedAtLocal != null ? #temporals.format(log.finishedAtLocal, 'dd MMM yyyy, HH:mm:ss') : '—'}"></td>
+    <td th:class="${log.outcome}" th:text="${log.outcome}"></td>
+    <td th:text="${log.errorMessage} ?: '—'"></td>
+  </tr>
+  </tbody>
+</table>
+</body>
+</html>

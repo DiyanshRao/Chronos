@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <title>Chronos — New job</title>
+    <style>
+        body { font-family: sans-serif; margin: 2rem; max-width: 600px; }
+        label { display: block; margin-top: 1rem; font-weight: bold; }
+        input, select, textarea { width: 100%; padding: 6px; margin-top: 4px; box-sizing: border-box; }
+        textarea { font-family: monospace; height: 100px; }
+        button { margin-top: 1.5rem; padding: 8px 16px; }
+        .hint { color: #666; font-size: 0.85em; margin-top: 2px; }
+        .presets button { width: auto; margin: 4px 4px 0 0; padding: 4px 10px; font-size: 0.85em; }
+    </style>
+</head>
+<body>
+<h1>New job</h1>
+<form th:action="@{/ui/jobs}" method="post">
+
+    <label>Name</label>
+    <input type="text" name="name" required>
+
+    <label>Job type</label>
+    <select name="jobType" id="jobType">
+        <option th:each="type : ${jobTypes}" th:value="${type}" th:text="${type}"></option>
+    </select>
+
+    <label>Payload (JSON)</label>
+    <textarea name="payload" id="payload" required>{}</textarea>
+    <div class="hint">e.g. for NEWSLETTER: {"templateId": 7}</div>
+
+    <label>Subscribers (comma-separated, only for fan-out types like NEWSLETTER)</label>
+    <input type="text" name="subscribers" placeholder="alice@x.com, bob@x.com">
+
+    <label>Scheduled time</label>
+    <input type="datetime-local" name="scheduledTime" required>
+
+    <label>Recurrence (cron expression, optional)</label>
+    <input type="text" name="recurrence" id="recurrence" placeholder="e.g. 0 9 * * 1">
+    <div class="presets">
+        <button type="button" onclick="setCron('0 * * * *')">Hourly</button>
+        <button type="button" onclick="setCron('0 9 * * *')">Daily 9am</button>
+        <button type="button" onclick="setCron('0 9 * * 1')">Weekly (Mon 9am)</button>
+        <button type="button" onclick="setCron('')">Clear (one-time)</button>
+    </div>
+
+    <label>Priority</label>
+    <input type="number" name="priority" value="0" min="0">
+
+    <label>Max attempts</label>
+    <input type="number" name="maxAttempts" value="3" min="1">
+
+    <button type="submit">Create job</button>
+</form>
+
+<script>
+    function setCron(expr) {
+        document.getElementById('recurrence').value = expr;
+    }
+    // Client-side JSON sanity check before submit - server still validates independently.
+    document.querySelector('form').addEventListener('submit', (e) => {
+        try {
+            JSON.parse(document.getElementById('payload').value);
+        } catch (err) {
+            alert('Payload must be valid JSON');
+            e.preventDefault();
+        }
+    });
+</script>
+</body>
+</html>

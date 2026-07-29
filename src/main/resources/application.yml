@@ -1,0 +1,39 @@
+spring:
+  application:
+    name: chronos
+
+  datasource:
+    url: jdbc:h2:mem:chronos;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: true
+
+  h2:
+    console:
+      enabled: true
+      path: /h2-console   # inspect the in-memory DB at runtime: http://localhost:8080/h2-console
+
+  thymeleaf:
+    cache: false          # live template reload during development
+
+server:
+  port: 8080
+
+chronos:
+  poll-interval-ms: 2000       # how often each worker checks for due jobs
+  lease-duration-seconds: 60   # how long a claim is held before considered stale
+  partitioning-enabled: false  # set true + configure worker-count/worker-index to shard polling across instances
+  worker-count: 1
+  worker-index: 0
+
+logging:
+  level:
+    com.diyansh.chronos: INFO
