@@ -5,6 +5,8 @@ import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.ToString;
 
+import java.time.Instant;
+
 @Entity
 @Table(name = "job_subscribers", indexes = {
         @Index(name = "idx_job_subscribers_job_id", columnList = "job_id")
@@ -26,10 +28,21 @@ public class JobSubscriber {
     @Column(nullable = false, updatable = false)
     private String recipient;
 
+    @Column(name = "delivery_status")
+    private String deliveryStatus; // null = never attempted, SUCCESS, FAILED
+
+    @Column(name = "delivered_at")
+    private Instant deliveredAt;
+
     protected JobSubscriber() {}
 
     public JobSubscriber(Long jobId, String recipient) {
         this.jobId = jobId;
         this.recipient = recipient;
+    }
+
+    public void recordDelivery(String status) {
+        this.deliveryStatus = status;
+        this.deliveredAt = Instant.now();
     }
 }

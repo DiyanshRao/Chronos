@@ -28,7 +28,25 @@
   <dt>Priority</dt><dd th:text="${job.priority}"></dd>
   <dt>Attempts</dt><dd th:text="${job.attempts} + '/' + ${job.maxAttempts}"></dd>
   <dt>Payload</dt><dd><code th:text="${job.payload}"></code></dd>
+  <dt>Last run</dt>
+  <dd th:if="${not #lists.isEmpty(history)}"
+      th:text="${history[0].outcome} + ' at ' + ${#temporals.format(history[0].finishedAtLocal, 'dd MMM yyyy, HH:mm:ss')}"></dd>
+  <dd th:if="${#lists.isEmpty(history)}">Never run yet</dd>
 </dl>
+
+<h2 th:if="${not #lists.isEmpty(subscribers)}">Subscribers</h2>
+<table th:if="${not #lists.isEmpty(subscribers)}">
+  <thead>
+  <tr><th>Recipient</th><th>Delivery status</th><th>Delivered at</th></tr>
+  </thead>
+  <tbody>
+  <tr th:each="sub : ${subscribers}">
+    <td th:text="${sub.recipient}"></td>
+    <td th:class="${sub.deliveryStatus}" th:text="${sub.deliveryStatus} ?: 'pending'"></td>
+    <td th:text="${sub.deliveredAt} ?: '—'"></td>
+  </tr>
+  </tbody>
+</table>
 
 <h2>Execution history</h2>
 <table>

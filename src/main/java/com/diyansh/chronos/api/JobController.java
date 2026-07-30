@@ -37,20 +37,16 @@ public class JobController {
             jobRegistryService.addSubscribers(job.getId(), request.subscribers());
         }
 
-        return ResponseEntity.status(HttpStatus.CREATED).body(JobResponse.from(job));
+        return ResponseEntity.status(HttpStatus.CREATED).body(JobResponse.from(job,null));
     }
 
     @GetMapping("/{id}")
     public JobResponse getOne(@PathVariable Long id) {
-        return jobRegistryService.getJob(id)
-                .map(JobResponse::from)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Job not found: " + id));
+        return jobRegistryService.getJobResponse(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Job not found: " + id));
     }
 
     @GetMapping
     public List<JobResponse> listAll() {
-        return jobRegistryService.listJobs().stream()
-                .map(JobResponse::from)
-                .toList();
+        return jobRegistryService.listJobResponses();
     }
 }

@@ -1,7 +1,10 @@
 package com.diyansh.chronos.service;
 
+import com.diyansh.chronos.api.dto.JobResponse;
+import com.diyansh.chronos.domain.ExecutionLog;
 import com.diyansh.chronos.domain.Job;
 import com.diyansh.chronos.domain.JobSubscriber;
+import com.diyansh.chronos.store.ExecutionLogStore;
 import com.diyansh.chronos.store.JobStore;
 import com.diyansh.chronos.store.JobSubscriberStore;
 import org.springframework.stereotype.Service;
@@ -20,13 +23,15 @@ public class JobRegistryService {
     private final JobStore jobStore;
     private final JobSubscriberStore subscriberStore;
     private final CronExpressionService cronExpressionService;
+    private final ExecutionLogStore executionLogStore;
 
     public JobRegistryService(JobStore jobStore,
                               JobSubscriberStore subscriberStore,
-                              CronExpressionService cronExpressionService) {
+                              CronExpressionService cronExpressionService, ExecutionLogStore executionLogStore) {
         this.jobStore = jobStore;
         this.subscriberStore = subscriberStore;
         this.cronExpressionService = cronExpressionService;
+        this.executionLogStore = executionLogStore;
     }
 
     public Job registerOneTime(String name, String jobType, String payload,
@@ -53,5 +58,21 @@ public class JobRegistryService {
 
     public List<Job> listJobs() {
         return jobStore.findAll();
+    }
+
+    public Optional<JobResponse> getJobResponse(Long id) {
+        return jobStore.findById(id)
+                .map(job -> JobResponse.from(job, latestRunFor(job.getId())));
+    }
+
+    public List<JobResponse> listJobResponses() {
+        return jobStore.findAll().stream()
+                .map(job -> JobResponse.from(job, latestRunFor(job.getId())))
+                .toList();
+    }
+
+    private ExecutionLog latestRunFor(Long jobId) {
+        List<ExecutionLog> history = executionLogStore.findByJobId(jobId);
+        return history.isEmpty() ? null : history.get(0); // already ordered by startedAt DESC
     }
 }

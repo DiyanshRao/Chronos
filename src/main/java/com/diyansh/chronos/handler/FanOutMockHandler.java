@@ -14,6 +14,13 @@ import java.util.concurrent.ThreadLocalRandom;
  * (dispatch/worker layers) never knows recipients exist - it just triggers this
  * handler once per due occurrence; the fan-out is entirely internal to the handler.
  * Registered under job_type = NEWSLETTER.
+ *
+ * Per-recipient delivery outcome is recorded on JobSubscriber itself so it's
+ * queryable after the fact (which recipients succeeded/failed), not just logged
+ * to console. Known trade-off: retry is still whole-job, so a retry re-sends to
+ * every recipient including already-successful ones, overwriting their recorded
+ * status. Per-recipient independent retry would need its own delivery-tracking
+ * table separate from job_subscribers; out of scope here.
  */
 @Component
 public class FanOutMockHandler implements JobHandler {
@@ -42,7 +49,12 @@ public class FanOutMockHandler implements JobHandler {
         int failures = 0;
         for (JobSubscriber subscriber : subscribers) {
             Thread.sleep(ThreadLocalRandom.current().nextInt(50, 300));
-            if (ThreadLocalRandom.current().nextDouble() < PER_RECIPIENT_FAILURE_RATE) {
+            boolean failed = ThreadLocalRandom.current().nextDouble() < PER_RECIPIENT_FAILURE_RATE;
+
+            subscriber.recordDelivery(failed ? "FAILED" : "SUCCESS");
+            subscriberStore.save(subscriber);
+
+            if (failed) {
                 failures++;
                 log.warn("Job {} simulated send failure to {}", jobId, subscriber.getRecipient());
             } else {
@@ -50,10 +62,6 @@ public class FanOutMockHandler implements JobHandler {
             }
         }
 
-        // Whole-occurrence pass/fail policy: if more than half the sends failed,
-        // treat the entire attempt as failed so it's eligible for retry/backoff.
-        // Per-recipient independent retry (Option B from the earlier discussion)
-        // would need its own delivery-tracking table - out of scope here.
         if (subscribers.isEmpty()) {
             log.warn("Job {} has no subscribers - nothing to send", jobId);
         } else if (failures > subscribers.size() / 2) {

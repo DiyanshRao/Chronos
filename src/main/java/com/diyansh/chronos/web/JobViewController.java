@@ -4,6 +4,7 @@ import com.diyansh.chronos.api.dto.JobResponse;
 import com.diyansh.chronos.domain.Job;
 import com.diyansh.chronos.service.JobRegistryService;
 import com.diyansh.chronos.store.ExecutionLogStore;
+import com.diyansh.chronos.store.JobSubscriberStore;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.*;
@@ -22,18 +23,19 @@ public class JobViewController {
 
     private final JobRegistryService jobRegistryService;
     private final ExecutionLogStore executionLogStore;
+    private final JobSubscriberStore subscriberStore;
 
-    public JobViewController(JobRegistryService jobRegistryService, ExecutionLogStore executionLogStore) {
+    public JobViewController(JobRegistryService jobRegistryService,
+                             ExecutionLogStore executionLogStore,
+                             JobSubscriberStore subscriberStore) {
         this.jobRegistryService = jobRegistryService;
         this.executionLogStore = executionLogStore;
+        this.subscriberStore = subscriberStore;
     }
 
     @GetMapping
     public String list(Model model) {
-        List<JobResponse> jobs = jobRegistryService.listJobs().stream()
-                .map(JobResponse::from)
-                .toList();
-        model.addAttribute("jobs", jobs);
+        model.addAttribute("jobs", jobRegistryService.listJobResponses());
         return "jobs";
     }
 
@@ -47,11 +49,11 @@ public class JobViewController {
     public String create(@RequestParam String name,
                          @RequestParam String jobType,
                          @RequestParam String payload,
-                         @RequestParam String scheduledTime, // yyyy-MM-ddTHH:mm from datetime-local input
+                         @RequestParam String scheduledTime,
                          @RequestParam(required = false) String recurrence,
                          @RequestParam(defaultValue = "0") int priority,
                          @RequestParam(defaultValue = "3") int maxAttempts,
-                         @RequestParam(required = false) String subscribers) { // comma-separated
+                         @RequestParam(required = false) String subscribers) {
 
         Instant scheduled = LocalDateTime.parse(scheduledTime)
                 .atZone(ZoneId.systemDefault())
@@ -78,6 +80,7 @@ public class JobViewController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Job not found: " + id));
         model.addAttribute("job", job);
         model.addAttribute("history", executionLogStore.findByJobId(id));
+        model.addAttribute("subscribers", subscriberStore.findByJobId(id));
         return "job-detail";
     }
 }

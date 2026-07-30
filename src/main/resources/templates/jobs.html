@@ -25,6 +25,7 @@
     <tr>
         <th>ID</th><th>Name</th><th>Type</th><th>Status</th>
         <th>Scheduled</th><th>Recurrence</th><th>Priority</th><th>Attempts</th>
+        <th>Last Run</th><th>Last Run At</th>
     </tr>
     </thead>
     <tbody></tbody>
@@ -45,6 +46,8 @@
                 <td>${job.recurrence ?? '—'}</td>
                 <td>${job.priority}</td>
                 <td>${job.attempts}/${job.maxAttempts}</td>
+                <td>${job.lastRunStatus ?? '—'}</td>
+                <td>${job.lastRunAt ? new Date(job.lastRunAt).toLocaleString() : '—'}</td>
             </tr>
         `).join('');
     }

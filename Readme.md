@@ -22,6 +22,11 @@ resets on restart.
 
 ## Example requests
 
+`scheduledTime` must be a full ISO-8601 instant, including the `Z` (or an explicit offset) —
+`java.time.Instant` deserializes UTC-anchored timestamps only, deliberately: with multiple worker
+instances potentially running on machines in different timezones, an unambiguous instant is what
+keeps "when this job fires" consistent regardless of which instance handles the request.
+
 Create a one-time job:
 ```bash
 curl -X POST http://localhost:8080/jobs \
@@ -30,7 +35,7 @@ curl -X POST http://localhost:8080/jobs \
     "name": "test-job",
     "jobType": "GENERIC_MOCK",
     "payload": "{}",
-    "scheduledTime": "2026-08-01T10:00:00",
+    "scheduledTime": "2026-08-01T10:00:00Z",
     "priority": 0,
     "maxAttempts": 3
   }'
@@ -44,7 +49,7 @@ curl -X POST http://localhost:8080/jobs \
     "name": "weekly-newsletter",
     "jobType": "NEWSLETTER",
     "payload": "{\"templateId\": 7}",
-    "scheduledTime": "2026-08-01T09:00:00",
+    "scheduledTime": "2026-08-01T09:00:00Z",
     "recurrence": "0 9 * * 1",
     "priority": 0,
     "maxAttempts": 3,
