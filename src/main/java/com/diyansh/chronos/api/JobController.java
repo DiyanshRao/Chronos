@@ -52,9 +52,10 @@ public class JobController {
 
     @PostMapping("/{id}/cancel")
     public ResponseEntity<Void> cancel(@PathVariable Long id) {
-        boolean cancelled = jobRegistryService.cancel(id);
-        return cancelled
-                ? ResponseEntity.noContent().build()
-                : ResponseEntity.status(HttpStatus.CONFLICT).build();
+        return switch (jobRegistryService.cancel(id)) {
+            case CANCELLED -> ResponseEntity.noContent().build();
+            case NOT_FOUND -> ResponseEntity.notFound().build();
+            case NOT_CANCELLABLE -> ResponseEntity.status(HttpStatus.CONFLICT).build();
+        };
     }
 }

@@ -33,6 +33,7 @@ chronos:
   partitioning-enabled: false  # set true + configure worker-count/worker-index to shard polling across instances
   worker-count: 1
   worker-index: 0
+  batch-claim-size: 1
 
 logging:
   level:

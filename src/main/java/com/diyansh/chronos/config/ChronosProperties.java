@@ -16,5 +16,6 @@ public class ChronosProperties {
     private boolean partitioningEnabled = false;
     private int workerCount = 1;
     private int workerIndex = 0;
+    private int batchClaimSize = 1;
 
 }

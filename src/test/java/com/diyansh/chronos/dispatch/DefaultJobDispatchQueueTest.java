@@ -9,16 +9,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import static org.mockito.ArgumentMatchers.eq;
 
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -41,45 +40,76 @@ class DefaultJobDispatchQueueTest {
     }
 
     @Test
-    void claimNext_noDueJobs_returnsEmpty() {
+    void claimNext_noDueJobs_returnsEmptyList() {
         when(claimStore.deleteExpired(any())).thenReturn(0);
         when(jobStore.findDueUnclaimed(any(), eq(1))).thenReturn(List.of());
 
-        Optional<Job> result = dispatchQueue.claimNext("worker-1", Duration.ofSeconds(60));
+        List<Job> result = dispatchQueue.claimNext("worker-1", Duration.ofSeconds(60), 1);
 
         assertThat(result).isEmpty();
         verify(claimStore, never()).tryInsert(any());
     }
 
     @Test
-    void claimNext_dueJobAvailable_claimsSuccessfully() {
-        Job job = Job.oneTime("test", "GENERIC_MOCK", "{}", Instant.now(), 0, 3);
-        setJobId(job, 42L);
+    void claimNext_singleDueJob_claimsSuccessfully() {
+        Job job = jobWithId(42L);
 
         when(claimStore.deleteExpired(any())).thenReturn(0);
         when(jobStore.findDueUnclaimed(any(), eq(1))).thenReturn(List.of(job));
         when(claimStore.tryInsert(any())).thenReturn(true);
 
-        Optional<Job> result = dispatchQueue.claimNext("worker-1", Duration.ofSeconds(60));
+        List<Job> result = dispatchQueue.claimNext("worker-1", Duration.ofSeconds(60), 1);
 
-        assertThat(result).contains(job);
-        verify(claimStore).tryInsert(any());
+        assertThat(result).containsExactly(job);
     }
 
     @Test
-    void claimNext_anotherWorkerWinsRace_returnsEmpty() {
-        // Simulates: our SELECT saw the job as unclaimed, but another worker's
-        // INSERT beat ours - tryInsert returns false (constraint violation caught upstream).
-        Job job = Job.oneTime("test", "GENERIC_MOCK", "{}", Instant.now(), 0, 3);
-        setJobId(job, 42L);
+    void claimNext_anotherWorkerWinsRace_returnsEmptyList() {
+        Job job = jobWithId(42L);
 
         when(claimStore.deleteExpired(any())).thenReturn(0);
         when(jobStore.findDueUnclaimed(any(), eq(1))).thenReturn(List.of(job));
         when(claimStore.tryInsert(any())).thenReturn(false);
 
-        Optional<Job> result = dispatchQueue.claimNext("worker-1", Duration.ofSeconds(60));
+        List<Job> result = dispatchQueue.claimNext("worker-1", Duration.ofSeconds(60), 1);
 
         assertThat(result).isEmpty();
+    }
+
+    @Test
+    void claimNext_batchOfThree_allClaimsSucceed_returnsAllThree() {
+        Job jobA = jobWithId(1L);
+        Job jobB = jobWithId(2L);
+        Job jobC = jobWithId(3L);
+
+        when(claimStore.deleteExpired(any())).thenReturn(0);
+        when(jobStore.findDueUnclaimed(any(), eq(3))).thenReturn(List.of(jobA, jobB, jobC));
+        when(claimStore.tryInsert(any())).thenReturn(true);
+
+        List<Job> result = dispatchQueue.claimNext("worker-1", Duration.ofSeconds(60), 3);
+
+        assertThat(result).containsExactly(jobA, jobB, jobC);
+        verify(claimStore, times(3)).tryInsert(any());
+    }
+
+    @Test
+    void claimNext_batchOfThree_middleClaimLostToRace_returnsOnlyWonJobs() {
+        // Simulates another worker winning job B's claim in the gap between our
+        // SELECT and INSERT - the batch should still return A and C, not abort entirely.
+        Job jobA = jobWithId(1L);
+        Job jobB = jobWithId(2L);
+        Job jobC = jobWithId(3L);
+
+        when(claimStore.deleteExpired(any())).thenReturn(0);
+        when(jobStore.findDueUnclaimed(any(), eq(3))).thenReturn(List.of(jobA, jobB, jobC));
+        when(claimStore.tryInsert(argThat(claim -> claim != null && claim.getJobId().equals(1L)))).thenReturn(true);
+        when(claimStore.tryInsert(argThat(claim -> claim != null && claim.getJobId().equals(2L)))).thenReturn(false);
+        when(claimStore.tryInsert(argThat(claim -> claim != null && claim.getJobId().equals(3L)))).thenReturn(true);
+
+        List<Job> result = dispatchQueue.claimNext("worker-1", Duration.ofSeconds(60), 3);
+
+        assertThat(result).containsExactly(jobA, jobC);
+        verify(claimStore, times(3)).tryInsert(any());
     }
 
     @Test
@@ -87,11 +117,8 @@ class DefaultJobDispatchQueueTest {
         when(claimStore.deleteExpired(any())).thenReturn(2);
         when(jobStore.findDueUnclaimed(any(), eq(1))).thenReturn(List.of());
 
-        dispatchQueue.claimNext("worker-1", Duration.ofSeconds(60));
+        dispatchQueue.claimNext("worker-1", Duration.ofSeconds(60), 1);
 
-        // Verifies ordering matters: expired-claim cleanup must happen before the
-        // candidate query, otherwise a just-reclaimed job would be invisible for
-        // one extra poll cycle.
         var inOrder = inOrder(claimStore, jobStore);
         inOrder.verify(claimStore).deleteExpired(any());
         inOrder.verify(jobStore).findDueUnclaimed(any(), eq(1));
@@ -107,7 +134,7 @@ class DefaultJobDispatchQueueTest {
         when(claimStore.deleteExpired(any())).thenReturn(0);
         when(jobStore.findDueUnclaimedInPartition(any(), eq(4), eq(2), eq(1))).thenReturn(List.of());
 
-        dispatchQueue.claimNext("worker-1", Duration.ofSeconds(60));
+        dispatchQueue.claimNext("worker-1", Duration.ofSeconds(60), 1);
 
         verify(jobStore).findDueUnclaimedInPartition(any(), eq(4), eq(2), eq(1));
         verify(jobStore, never()).findDueUnclaimed(any(), anyInt());
@@ -120,8 +147,8 @@ class DefaultJobDispatchQueueTest {
         verify(claimStore).release(42L);
     }
 
-    /** Job's id is normally set by JPA on persist; reflection needed here since tests build it standalone. */
-    private void setJobId(Job job, Long id) {
+    private Job jobWithId(Long id) {
+        Job job = Job.oneTime("test", "GENERIC_MOCK", "{}", Instant.now(), 0, 3);
         try {
             var field = Job.class.getDeclaredField("id");
             field.setAccessible(true);
@@ -129,5 +156,6 @@ class DefaultJobDispatchQueueTest {
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
+        return job;
     }
 }

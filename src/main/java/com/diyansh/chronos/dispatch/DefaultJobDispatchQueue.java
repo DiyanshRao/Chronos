@@ -11,8 +11,8 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 
 @Component
 public class DefaultJobDispatchQueue implements JobDispatchQueue {
@@ -30,7 +30,7 @@ public class DefaultJobDispatchQueue implements JobDispatchQueue {
     }
 
     @Override
-    public Optional<Job> claimNext(String workerId, Duration leaseDuration) {
+    public List<Job> claimNext(String workerId, Duration leaseDuration, int batchSize) {
         Instant now = Instant.now();
 
         int reclaimed = claimStore.deleteExpired(now);
@@ -39,21 +39,20 @@ public class DefaultJobDispatchQueue implements JobDispatchQueue {
         }
 
         List<Job> candidates = properties.isPartitioningEnabled()
-                ? jobStore.findDueUnclaimedInPartition(now, properties.getWorkerCount(), properties.getWorkerIndex(), 1)
-                : jobStore.findDueUnclaimed(now, 1);
+                ? jobStore.findDueUnclaimedInPartition(now, properties.getWorkerCount(), properties.getWorkerIndex(), batchSize)
+                : jobStore.findDueUnclaimed(now, batchSize);
 
-        if (candidates.isEmpty()) {
-            return Optional.empty();
+        List<Job> claimed = new ArrayList<>();
+        for (Job job : candidates) {
+            JobClaim claim = new JobClaim(job.getId(), workerId, now, now.plus(leaseDuration));
+            if (claimStore.tryInsert(claim)) {
+                claimed.add(job);
+            }
+            // if tryInsert fails, another worker won this specific job - skip it,
+            // keep trying the rest of the batch rather than aborting entirely
         }
 
-        Job job = candidates.get(0);
-        JobClaim claim = new JobClaim(job.getId(), workerId, now, now.plus(leaseDuration));
-
-        if (!claimStore.tryInsert(claim)) {
-            return Optional.empty();
-        }
-
-        return Optional.of(job);
+        return claimed;
     }
 
     @Override

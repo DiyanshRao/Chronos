@@ -22,7 +22,11 @@ public class JpaJobStore implements JobStore {
 
     @Override
     public Job save(Job job) {
-        return repository.save(job);
+        // saveAndFlush so an optimistic-lock conflict (e.g. a concurrent cancel) throws here,
+        // at the call site, rather than being deferred to a later flush/commit the caller
+        // can no longer attribute to this specific write - same reasoning as
+        // JpaJobClaimStore.tryInsert.
+        return repository.saveAndFlush(job);
     }
 
     @Override

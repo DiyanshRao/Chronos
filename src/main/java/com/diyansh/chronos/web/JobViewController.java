@@ -83,4 +83,10 @@ public class JobViewController {
         model.addAttribute("subscribers", subscriberStore.findByJobId(id));
         return "job-detail";
     }
+
+    @PostMapping("/{id}/cancel")
+    public String cancel(@PathVariable Long id) {
+        jobRegistryService.cancel(id);
+        return "redirect:/ui/jobs/" + id;
+    }
 }

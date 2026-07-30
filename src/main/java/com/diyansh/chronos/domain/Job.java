@@ -63,6 +63,9 @@ public class Job {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    @Version
+    private long version;
+
     protected Job() {
         // JPA only
     }

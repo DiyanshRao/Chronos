@@ -10,13 +10,14 @@ import com.diyansh.chronos.service.JobService;
 import com.diyansh.chronos.store.ExecutionLogStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Optional;
+import java.util.List;
 import java.util.UUID;
 
 @Component
@@ -45,11 +46,9 @@ public class SchedulerWorker {
 
     @Scheduled(fixedDelayString = "${chronos.poll-interval-ms:2000}")
     public void tick() {
-        log.info("Poll tick fired");
         Duration lease = Duration.ofSeconds(properties.getLeaseDurationSeconds());
-        Optional<Job> claimed = dispatchQueue.claimNext(workerId, lease);
-        log.info("Claim result: {}", claimed.map(job -> "claimed job " + job.getId()).orElse("nothing claimed"));
-        claimed.ifPresent(this::executeJob);
+        List<Job> claimed = dispatchQueue.claimNext(workerId, lease, properties.getBatchClaimSize());
+        claimed.forEach(this::executeJob);
     }
 
     @Transactional
@@ -58,20 +57,32 @@ public class SchedulerWorker {
         ExecutionLog logEntry = new ExecutionLog(job.getId(), attemptNo, workerId, Instant.now());
         executionLogStore.save(logEntry);
 
+        boolean succeeded;
+        String errorMessage = null;
         try {
             JobHandler handler = handlerRegistry.get(job.getJobType());
             handler.execute(job.getId(), job.getPayload());
-
-            logEntry.complete("SUCCESS", null);
-            executionLogStore.save(logEntry);
-            jobService.onSuccess(job);
-
+            succeeded = true;
         } catch (Exception e) {
-            log.warn("Job {} attempt {} failed: {}", job.getId(), attemptNo, e.getMessage());
-            logEntry.complete("FAILED", e.getMessage());
-            executionLogStore.save(logEntry);
-            jobService.onFailure(job, attemptNo);
+            succeeded = false;
+            errorMessage = e.getMessage();
+            log.warn("Job {} attempt {} failed: {}", job.getId(), attemptNo, errorMessage);
+        }
 
+        logEntry.complete(succeeded ? "SUCCESS" : "FAILED", errorMessage);
+        executionLogStore.save(logEntry);
+
+        try {
+            if (succeeded) {
+                jobService.onSuccess(job);
+            } else {
+                jobService.onFailure(job, attemptNo);
+            }
+        } catch (ObjectOptimisticLockingFailureException e) {
+            // The job row changed underneath us since we claimed it - almost certainly a
+            // cancel that landed mid-execution. Don't let this attempt's outcome overwrite
+            // that; the execution_log entry above still records what actually happened.
+            log.warn("Job {} was modified concurrently (e.g. cancelled) during this attempt; discarding this outcome", job.getId());
         } finally {
             dispatchQueue.release(job.getId());
         }

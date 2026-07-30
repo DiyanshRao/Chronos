@@ -8,6 +8,7 @@ import com.diyansh.chronos.domain.JobSubscriber;
 import com.diyansh.chronos.store.ExecutionLogStore;
 import com.diyansh.chronos.store.JobStore;
 import com.diyansh.chronos.store.JobSubscriberStore;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -77,14 +78,27 @@ public class JobRegistryService {
         return history.isEmpty() ? null : history.get(0); // already ordered by startedAt DESC
     }
 
-    public boolean cancel(Long id) {
-        return jobStore.findById(id)
-                .filter(job -> job.getStatus() == JobStatus.SCHEDULED)
-                .map(job -> {
-                    job.markStatus(JobStatus.CANCELLED);
-                    jobStore.save(job);
-                    return true;
-                })
-                .orElse(false);
+    public enum CancelOutcome { CANCELLED, NOT_FOUND, NOT_CANCELLABLE }
+
+    public CancelOutcome cancel(Long id) {
+        Optional<Job> maybeJob = jobStore.findById(id);
+        if (maybeJob.isEmpty()) {
+            return CancelOutcome.NOT_FOUND;
+        }
+
+        Job job = maybeJob.get();
+        if (job.getStatus() != JobStatus.SCHEDULED) {
+            return CancelOutcome.NOT_CANCELLABLE;
+        }
+
+        job.markStatus(JobStatus.CANCELLED);
+        try {
+            jobStore.save(job);
+            return CancelOutcome.CANCELLED;
+        } catch (ObjectOptimisticLockingFailureException e) {
+            // Lost the race to a worker that just finished this exact job - by the time
+            // our write would have landed, the job is no longer SCHEDULED.
+            return CancelOutcome.NOT_CANCELLABLE;
+        }
     }
 }

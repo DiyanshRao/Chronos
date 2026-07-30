@@ -6,7 +6,7 @@ queue for dispatch.
 
 ## Setup
 
-**Requirements:** Java 21, Maven.
+**Requirements:** Java 17+ (pinned in `pom.xml`), Maven.
 
 ```bash
 mvn spring-boot:run
@@ -67,13 +67,26 @@ Get one job:
 curl http://localhost:8080/jobs/1
 ```
 
+Cancel a job (only while it's still `SCHEDULED`, including while it's claimed and executing —
+see "Design decisions" for how that's made safe):
+```bash
+curl -X POST http://localhost:8080/jobs/1/cancel
+```
+Returns `204` and sets `status -> CANCELLED` if cancellable, `404` if no such job exists, `409` if
+it exists but isn't cancellable (already terminal, already cancelled, or lost a race to a worker
+that finished it a moment earlier).
+
 ## Schema design
 
 Four tables, deliberately separated by concern rather than one wide `jobs` table:
 
 **`jobs`** — pure schedule definition. `name`, `job_type`, `payload` (JSON), `scheduled_time`,
-`recurrence` (cron expression, null = one-time), `priority`, `status`, `attempts`/`max_attempts`.
-No lock/ownership state lives here.
+`recurrence` (cron expression, null = one-time), `priority`, `status`
+(`SCHEDULED`/`SUCCESS`/`DEAD`/`CANCELLED`), `attempts`/`max_attempts`, `created_at`/`updated_at`,
+and a `version` column (optimistic lock — see "Design decisions"). No lock/ownership *claim* state
+lives here; `version` guards against a different kind of conflict (a concurrent `cancel` vs. an
+in-flight execution), not against two workers racing for the same job — that's still
+`job_claims`' job entirely.
 
 **`job_claims`** — exists only while a job is being processed. `job_id` is the primary key
 (not a surrogate id) — that's the actual atomicity mechanism: two workers attempting to insert
@@ -86,7 +99,9 @@ lives here, not duplicated as `last_run_status` on `jobs` — that field would j
 away and redundant state to keep in sync.
 
 **`job_subscribers`** — recipient list for fan-out job types (e.g. a newsletter). The scheduler
-never queries this table; only a job's handler does, internally, at execution time.
+never queries this table; only a job's handler does, internally, at execution time. Also carries
+`delivery_status`/`delivered_at`, written by `FanOutMockHandler` per recipient per attempt (see
+"Known limitations" for the retry caveat on these two columns).
 
 ## How the worker determines which jobs are due
 
@@ -154,6 +169,8 @@ infrastructure.
 | Failure, attempts exhausted, one-time | `status -> DEAD`, terminal |
 | Failure, attempts exhausted, recurring | log occurrence as failed, reset attempts, advance to the *next* cron occurrence rather than stopping permanently |
 | Worker crashes mid-execution | its `job_claims` row expires via `lease_expires_at`; next poll cycle's cleanup deletes it and the job becomes claimable again |
+| Cancel requested, job not yet claimed | `status -> CANCELLED`, terminal; the next poll's candidate query filters on `status = SCHEDULED` so it's never picked up |
+| Cancel requested, job already claimed/executing | `status -> CANCELLED` wins even though the execution keeps running to completion in the background: `Job` has an optimistic-lock `@Version`, so the executing worker's own completion write is rejected once it sees the row changed underneath it (see "Design decisions"). The attempt's actual outcome is still recorded in `execution_log` (e.g. `SUCCESS`) — only the job's current `status` is protected from being silently reverted. |
 
 A recurring job is designed to never die permanently just because one occurrence failed — that
 would defeat the point of "recurring." A one-time job that exhausts retries does terminate (`DEAD`),
@@ -163,6 +180,23 @@ since there's no future occurrence to fall back to.
 
 **Why no managed queue.** The assignment explicitly disallows one for dispatch. The
 claim-via-insert pattern on `job_claims` is the self-implemented substitute, described above.
+
+**Why `Job` carries an optimistic-lock `@Version`.** `job_claims` prevents two *workers* from
+claiming the same job, but it says nothing about a competing writer that isn't a worker — namely
+`POST /jobs/{id}/cancel`, which writes to `jobs` directly and doesn't go through the claim table at
+all. Without a version check, cancelling a job that's mid-execution is a classic lost update: the
+executing worker loaded its `Job` object before the cancel happened, so its own completion write
+(`SUCCESS`/`FAILED`-then-retry/`DEAD`) would silently overwrite `CANCELLED` if it saved after the
+cancel committed. `@Version` plus `saveAndFlush` (in `JpaJobStore.save`, so the conflict surfaces at
+the call site instead of a deferred flush) turns that into a real, catchable
+`ObjectOptimisticLockingFailureException` — `SchedulerWorker` catches it and discards the outcome
+instead of persisting it, and `JobRegistryService.cancel` catches the symmetric case (a cancel that
+loses to a worker's write that landed a moment earlier) and reports it as not-cancellable rather
+than throwing. This was verified directly during development, not just reasoned about: firing
+cancel at randomized delays against jobs due immediately reliably reproduced the bug before this
+fix (a meaningful fraction of `204` responses ended up `SUCCESS` instead of `CANCELLED`) and
+reliably showed zero mismatches after it. That reproduction was manual/ad hoc, not committed as an
+automated regression test — a real gap if this were going further than a take-home.
 
 **Why the DB access layer is behind interfaces (`JobStore`, `JobClaimStore`, etc.) rather than
 using Spring Data repositories directly everywhere.** Only `store/jpa/*` classes know about JPA;
@@ -191,13 +225,17 @@ cron is a format every engineer already recognizes.
 interfaces.
 
 **Scalability, without a redesign.** Workers are stateless and horizontally scalable with no
-coordination service required — the atomic claim holds regardless of worker count. Config-only
-levers already wired in: `chronos.partitioning-enabled` (shard polling by `job_id % worker_count`
-to reduce claim contention as worker count grows) and batch claim size. MySQL-style claim
-contention becomes visible past roughly 500-1000 claim attempts/sec on one table; that's the
-threshold where a real dispatch queue (behind the existing `JobDispatchQueue` interface) would be
-the next step — not built now, since the assignment prioritizes correctness over completeness, but
-designed for.
+coordination service required — the atomic claim holds regardless of worker count. Two config-only
+levers are wired in and real (not aspirational): `chronos.partitioning-enabled` (shard polling by
+`job_id % worker_count` to reduce claim contention as worker count grows) and
+`chronos.batch-claim-size` (`claimNext` returns up to N due jobs per poll tick instead of one, and
+`SchedulerWorker.tick()` runs the whole batch before its next tick). This raises how much backlog
+one instance drains per poll cycle, but it's still one job at a time on the scheduling thread —
+batching doesn't add in-process thread-pool concurrency, so per-instance throughput is still capped
+by total execution time, not just poll interval. MySQL-style claim contention becomes visible past
+roughly 500-1000 claim attempts/sec on one table; that's the threshold where a real dispatch queue
+(behind the existing `JobDispatchQueue` interface) would be the next step — not built now, since the
+assignment prioritizes correctness over completeness, but designed for.
 
 ## Package structure
 
@@ -223,3 +261,16 @@ com.diyansh.chronos
 - Fan-out retry is whole-job, not per-recipient (see `NEWSLETTER` handler notes above).
 - Worker index for partitioning is static config, not auto-assigned — adding a worker at runtime
   requires updating each instance's configured index.
+- **Per-attempt-per-recipient traceability gap.** `JobSubscriber.deliveryStatus`/`deliveredAt`
+  reflect only the most recent attempt. Since fan-out retry is whole-job, a recipient who already
+  succeeded on attempt 1 has their record overwritten if a later retry (triggered by other
+  recipients failing) happens to fail for them independently — the UI/API then shows `FAILED` for
+  someone who may have already received the newsletter. No per-attempt history is kept.
+- **No validation ties `subscribers` to fan-out job types.** Nothing stops a caller from POSTing
+  `subscribers` on a `GENERIC_MOCK` (or any non-`NEWSLETTER`) job — they're persisted to
+  `job_subscribers` but silently never read, since only `FanOutMockHandler` queries that table.
+- **`jobType` isn't validated against the handler registry at registration.** `POST /jobs` accepts
+  any string and returns `201`; `JobHandlerRegistry.get` only throws once the worker actually tries
+  to execute the job, so an unregistered `jobType` silently retries with backoff and eventually goes
+  `DEAD` (one-time) rather than being rejected up front. Same shape as the subscribers gap above —
+  registration-time input isn't checked against what execution can actually do with it.
