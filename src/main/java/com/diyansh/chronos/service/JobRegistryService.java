@@ -3,6 +3,7 @@ package com.diyansh.chronos.service;
 import com.diyansh.chronos.api.dto.JobResponse;
 import com.diyansh.chronos.domain.ExecutionLog;
 import com.diyansh.chronos.domain.Job;
+import com.diyansh.chronos.domain.JobStatus;
 import com.diyansh.chronos.domain.JobSubscriber;
 import com.diyansh.chronos.store.ExecutionLogStore;
 import com.diyansh.chronos.store.JobStore;
@@ -74,5 +75,16 @@ public class JobRegistryService {
     private ExecutionLog latestRunFor(Long jobId) {
         List<ExecutionLog> history = executionLogStore.findByJobId(jobId);
         return history.isEmpty() ? null : history.get(0); // already ordered by startedAt DESC
+    }
+
+    public boolean cancel(Long id) {
+        return jobStore.findById(id)
+                .filter(job -> job.getStatus() == JobStatus.SCHEDULED)
+                .map(job -> {
+                    job.markStatus(JobStatus.CANCELLED);
+                    jobStore.save(job);
+                    return true;
+                })
+                .orElse(false);
     }
 }

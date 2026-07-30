@@ -49,4 +49,12 @@ public class JobController {
     public List<JobResponse> listAll() {
         return jobRegistryService.listJobResponses();
     }
+
+    @PostMapping("/{id}/cancel")
+    public ResponseEntity<Void> cancel(@PathVariable Long id) {
+        boolean cancelled = jobRegistryService.cancel(id);
+        return cancelled
+                ? ResponseEntity.noContent().build()
+                : ResponseEntity.status(HttpStatus.CONFLICT).build();
+    }
 }

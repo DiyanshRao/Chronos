@@ -13,7 +13,9 @@
         .SUCCESS { background: #2f9e44; }
         .FAILED { background: #e8590c; }
         .DEAD { background: #c92a2a; }
+        .CANCELLED { background: #868e96; }
         a.new-job { display: inline-block; margin-bottom: 1rem; }
+        button.cancel-btn { padding: 4px 10px; background: #e8590c; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 0.85em; }
     </style>
 </head>
 <body>
@@ -25,7 +27,7 @@
     <tr>
         <th>ID</th><th>Name</th><th>Type</th><th>Status</th>
         <th>Scheduled</th><th>Recurrence</th><th>Priority</th><th>Attempts</th>
-        <th>Last Run</th><th>Last Run At</th>
+        <th>Last Run</th><th>Last Run At</th><th>Actions</th>
     </tr>
     </thead>
     <tbody></tbody>
@@ -48,9 +50,17 @@
                 <td>${job.attempts}/${job.maxAttempts}</td>
                 <td>${job.lastRunStatus ?? '—'}</td>
                 <td>${job.lastRunAt ? new Date(job.lastRunAt).toLocaleString() : '—'}</td>
+                <td>${job.status === 'SCHEDULED' ? `<button class="cancel-btn" onclick="cancelJob(${job.id})">Cancel</button>` : ''}</td>
             </tr>
         `).join('');
     }
+
+    async function cancelJob(id) {
+        if (!confirm('Cancel this job?')) return;
+        await fetch(`/jobs/${id}/cancel`, { method: 'POST' });
+        refreshJobs();
+    }
+
     refreshJobs();
     setInterval(refreshJobs, 3000);
 </script>
